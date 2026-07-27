@@ -1,0 +1,207 @@
+// lib/consensus.ts
+// Consensus engine: turns each agent's findings into a single deterministic
+// score and verdict. Provider-agnostic — operates only on the normalized
+// Finding/AgentResult shapes from lib/agents.ts, so it works the same
+// regardless of which LLM produced the findings.
+//
+// Score, verdict, the Executive Summary, and the agent cards all read from
+// the same `uniqueFindings` list (cross-agent merged via lib/findings.ts),
+// so counts and severities can never drift out of sync between them.
+
+import { AgentResult, AgentVote, AgentRole, FindingSeverity, AGENTS } from "./agents";
+import { mergeFindings, NormalizedFinding } from "./findings";
+import { findBlockingFindings } from "./blocking-rules";
+
+export type Decision = "DEPLOY" | "REVIEW" | "BLOCK";
+
+export interface ConsensusResult {
+  decision: Decision;
+  score: number; // 0-100 — code quality, calculated independently of the verdict
+  summary: string;
+  overrideWarnings: string[];
+  agentVotes: Record<AgentRole, AgentVote | "UNAVAILABLE">;
+  reasoning: string;
+  isPartialEvidence: boolean;
+  partialWarning?: string;
+  unavailableAgents: AgentRole[];
+  uniqueFindings: NormalizedFinding[]; // single source of truth for score + Executive Summary
+  blockingFindings: NormalizedFinding[]; // findings that forced the verdict to BLOCK, if any
+}
+
+// Weighted, deterministic scoring model — no hardcoded outcome values.
+// Start at 100 and subtract per finding by severity; clamp to [0, 100].
+const SEVERITY_PENALTY: Record<FindingSeverity, number> = {
+  critical: -30,
+  high: -15,
+  medium: -5,
+  low: -2,
+};
+const SCORE_START = 100;
+
+function scoreFromFindings(findings: NormalizedFinding[]): number {
+  const raw = findings.reduce((score, f) => score + SEVERITY_PENALTY[f.severity], SCORE_START);
+  return Math.max(0, Math.min(100, raw));
+}
+
+// The score is purely a function of the findings and always stands on its
+// own as a code-quality signal. The verdict, however, is not purely a
+// function of the score: certain vulnerability classes (lib/blocking-rules.ts)
+// act as deployment gates and force BLOCK regardless of how high the
+// score is. This keeps the two concerns explicit — score explains code
+// quality, verdict explains deployment safety.
+function decisionFromScore(score: number): Decision {
+  if (score >= 70) return "DEPLOY";
+  if (score >= 40) return "REVIEW";
+  return "BLOCK";
+}
+
+function decideVerdict(score: number, blockingFindings: NormalizedFinding[]): Decision {
+  if (blockingFindings.length > 0) return "BLOCK";
+  return decisionFromScore(score);
+}
+
+// Single source of truth for "which agent(s) said this" — every place
+// that names an agent in generated text (here, and implicitly the agent
+// cards via NormalizedFinding.sourceAgents) reads from the same
+// AGENTS config and the same finding.sourceAgents array, so the banner
+// can never name a different agent than the one the finding actually
+// came from.
+function describeSourceAgents(sourceAgents: AgentRole[]): string {
+  const names = sourceAgents.map((role) => AGENTS[role].name);
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
+function buildOverrideWarnings(
+  findings: NormalizedFinding[],
+  blockingFindings: NormalizedFinding[],
+  decision: Decision,
+  score: number
+): string[] {
+  const warnings: string[] = [];
+
+  if (blockingFindings.length > 0) {
+    const categories = blockingFindings.map((f) => f.category).join(", ");
+    warnings.push(
+      blockingFindings.length === 1
+        ? `"${blockingFindings[0].category}" is a mandatory deployment gate — deployment is blocked regardless of the score or any individual agent's rating.`
+        : `${blockingFindings.length} mandatory deployment gates were triggered (${categories}) — deployment is blocked regardless of the score or any individual agent's rating.`
+    );
+  }
+
+  const criticalFindings = findings.filter((f) => f.severity === "critical");
+  const nonBlockingCritical = criticalFindings.filter((f) => !blockingFindings.includes(f));
+
+  if (nonBlockingCritical.length > 0) {
+    // findings is already sorted severity-first, confidence-second by
+    // mergeFindings, so [0] is the most significant one to call out.
+    const top = nonBlockingCritical[0];
+    warnings.push(
+      `${describeSourceAgents(top.sourceAgents)} identified a critical vulnerability ("${top.category}") — this heavily impacted the score.`
+    );
+  }
+
+  if (criticalFindings.length >= 2) {
+    warnings.push(`${criticalFindings.length} critical findings were identified across agents.`);
+  }
+
+  // Score-driven BLOCK with no mandatory gate and no critical finding at
+  // all: an agent's vote reflects only its own findings, so it's entirely
+  // possible for every agent to individually land on CAUTION while the
+  // combined findings across all three still cross the BLOCK threshold —
+  // e.g. five high-severity findings (-15 each) alone push the score
+  // below 40. Without this, the two warnings above stay empty and the UI
+  // falls back to language that assumes a critical finding exists, which
+  // reads as a contradiction next to three CAUTION badges.
+  if (decision === "BLOCK" && blockingFindings.length === 0 && criticalFindings.length === 0) {
+    const highCount = findings.filter((f) => f.severity === "high").length;
+    warnings.push(
+      highCount > 0
+        ? `No finding is a mandatory gate or rated critical, but ${highCount} high-severity finding${highCount === 1 ? "" : "s"} across agents pulled the score down to ${score}/100 — below the deployment threshold.`
+        : `No finding is a mandatory gate or rated critical, but the combined findings across agents pulled the score down to ${score}/100 — below the deployment threshold.`
+    );
+  }
+
+  return warnings;
+}
+
+function buildSummary(decision: Decision, findings: NormalizedFinding[], blockingFindings: NormalizedFinding[]): string {
+  const criticalCount = findings.filter((f) => f.severity === "critical").length;
+  const highCount = findings.filter((f) => f.severity === "high").length;
+
+  if (findings.length === 0) {
+    return "All agents reported a clean result. No issues found — ready for production.";
+  }
+  if (decision === "BLOCK" && blockingFindings.length > 0) {
+    const categories = blockingFindings.map((f) => f.category).join(", ");
+    return `Deployment blocked by mandatory security gate: ${categories}. Must be resolved regardless of the score.`;
+  }
+  if (decision === "DEPLOY") {
+    return `${findings.length} minor finding${findings.length > 1 ? "s" : ""} noted, none blocking. Cleared for deployment.`;
+  }
+  if (decision === "REVIEW") {
+    const detail = criticalCount > 0 ? `, including ${criticalCount} critical` : highCount > 0 ? `, including ${highCount} high-severity` : "";
+    return `Review recommended. ${findings.length} unique finding${findings.length > 1 ? "s" : ""} identified${detail}.`;
+  }
+  // BLOCK: name whichever severity actually drove it — a score-driven
+  // block (no mandatory gate) can happen purely from high-severity
+  // volume with zero critical findings, so don't claim criticals exist
+  // when they don't.
+  if (criticalCount > 0) {
+    return `Deployment blocked. ${criticalCount} critical finding${criticalCount === 1 ? "" : "s"} detected across agents.`;
+  }
+  if (highCount > 0) {
+    return `Deployment blocked. ${highCount} high-severity finding${highCount === 1 ? "" : "s"} across agents pulled the score below the deployment threshold.`;
+  }
+  return `Deployment blocked. The combined findings across agents pulled the score below the deployment threshold.`;
+}
+
+function buildReasoning(agents: AgentResult[]): string {
+  return agents
+    .map((a) =>
+      a.available ? `${a.name}: ${a.vote} — ${a.reasoning}` : `${a.name}: UNAVAILABLE — ${a.reasoning}`
+    )
+    .join("\n\n");
+}
+
+export function runConsensus(agents: AgentResult[]): ConsensusResult {
+  const availableAgents = agents.filter((a) => a.available);
+  const unavailableAgents = agents.filter((a) => !a.available).map((a) => a.role);
+  const isPartialEvidence = availableAgents.length < 3;
+
+  // The one normalized, deduplicated findings list everything else derives from.
+  const uniqueFindings = mergeFindings(agents);
+
+  const score = scoreFromFindings(uniqueFindings);
+  const blockingFindings = findBlockingFindings(uniqueFindings);
+  const decision = decideVerdict(score, blockingFindings);
+  const overrideWarnings = buildOverrideWarnings(uniqueFindings, blockingFindings, decision, score);
+  const summary = buildSummary(decision, uniqueFindings, blockingFindings);
+  const reasoning = buildReasoning(agents);
+
+  const agentVotes: Record<AgentRole, AgentVote | "UNAVAILABLE"> = {
+    "bug-hunter": "UNAVAILABLE",
+    "security-sentinel": "UNAVAILABLE",
+    "performance-architect": "UNAVAILABLE",
+  };
+  for (const agent of agents) {
+    agentVotes[agent.role] = agent.available ? agent.vote : "UNAVAILABLE";
+  }
+
+  return {
+    decision,
+    score,
+    summary,
+    overrideWarnings,
+    agentVotes,
+    reasoning,
+    isPartialEvidence,
+    partialWarning: isPartialEvidence
+      ? `${unavailableAgents.length} agent(s) unavailable. Decision made with incomplete evidence.`
+      : undefined,
+    unavailableAgents,
+    uniqueFindings,
+    blockingFindings,
+  };
+}

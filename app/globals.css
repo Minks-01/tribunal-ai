@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+:root {
+  /* Warm neutral background */
+  --bg-base: #FAFAF8;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F5F5F4;
+  --bg-hover: #FAFAF9;
+  --bg-active: #F0EFEE;
+
+  /* Text */
+  --text-primary: #1C1917;
+  --text-secondary: #57534E;
+  --text-tertiary: #A8A29E;
+  --text-muted: #D6D3D1;
+
+  /* Border — minimal */
+  --border: #E7E5E4;
+  --border-hover: #D6D3D1;
+  --border-focus: #A8A29E;
+
+  /* Semantic — color communicates meaning only */
+  --safe: #15803D;
+  --safe-bg: #F0FDF4;
+  --safe-border: #BBF7D0;
+  --caution: #B45309;
+  --caution-bg: #FFFBEB;
+  --caution-border: #FDE68A;
+  --critical: #B91C1C;
+  --critical-bg: #FEF2F2;
+  --critical-border: #FECACA;
+  --unavailable: #78716C;
+  --unavailable-bg: #F5F5F4;
+  --unavailable-border: #E7E5E4;
+
+  /* Score bar */
+  --score-high: #15803D;
+  --score-mid: #B45309;
+  --score-low: #B91C1C;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* Scrollbar — minimal */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D6D3D1;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #A8A29E;
+}
+
+/* Selection */
+::selection {
+  background-color: #E7E5E4;
+  color: #1C1917;
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in {
+  animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-slide-up {
+  animation: slideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Line numbers for code editor */
+.line-numbers {
+  counter-reset: line;
+}
+.line-numbers > div::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  width: 2.5rem;
+  text-align: right;
+  margin-right: 1rem;
+  color: #D6D3D1;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  user-select: none;
+}
