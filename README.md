@@ -1,213 +1,141 @@
-# Tribunal AI — Multi-Agent Code Review
+# Tribunal AI
 
-Week 012 rebuild of the AI Deployment Review Panel. A deterministic, explainable code review system where **3 independent specialist agents vote** and a **consensus engine** decides whether to **DEPLOY**, **REVIEW**, or **BLOCK**.
+*An AI deployment review panel that combines multiple specialist agents into a deterministic decision pipeline.*
+
+## Project Overview
+
+A single AI review pass can miss issues, soften its own findings, or give a different answer to the same question each time. That makes it hard to trust, or reproduce, an AI code review on its own.
+
+Tribunal AI addresses this with three independent specialist agents, an evidence-based validator, and a consensus engine that computes the final score and verdict in deterministic code rather than another prompt.
+
+It reviews source code and returns a score, a verdict (Deploy / Review Required / Blocked), and a list of findings. It can also generate a corrected version of the code and re-check that version automatically.
+
+## Tech Stack
+
+- **Next.js** (App Router) — frontend and API routes
+- **React**
+- **TypeScript**
+- **Tailwind CSS** — styling
+- **Anthropic Claude API** — the three specialist agents and secure-version generation
+- **Jest** — unit tests for the validation and consensus logic
+
+## Why this project
+
+The goal is a review result you can trust and reproduce — one where the score and verdict come from checkable rules applied to evidence, not from a single unverified model response.
+
+Tribunal AI is not meant to replace human code review. It is meant to provide a transparent, explainable, and reproducible starting point that engineers can use to make their own decisions with more confidence.
+
+## Design Principles
+
+**Three specialist agents.** Bug Hunter, Security Sentinel, and Performance Architect are three separate reviews, each with its own narrow focus. None of them see the others' output, so one agent can't be talked out of a finding by context meant for a different specialty.
+
+**Validator.** The model's own severity and vote are not trusted by default. Each finding is checked against a second, independent signal: pattern matching on the finding's description text. The stricter of the two always wins. The same check applies to the agent's overall vote.
+
+**Consensus-based decisions.** The score and verdict are not asked from the model. A separate consensus stage merges the findings from all three agents, removes duplicates, and computes the result with fixed, tested logic.
+
+**Deployment gates.** A small set of categories — SQL injection, remote code execution, hardcoded secrets, authentication bypass — force a Blocked verdict regardless of the score. This is a fixed rule set, not a prompt instruction the model could ignore.
+
+**Evidence-based findings.** Every finding carries a severity, a category, a description, and a confidence value. Corrections made by the validator are recorded and shown, not applied silently.
+
+**Re-run integrity.** "Re-run Tribunal" sends the exact code just generated back through the same review pipeline, so the new result reflects the generated code, not the original.
+
+**AI assists, it doesn't replace engineering judgement.** Tribunal AI surfaces evidence and applies consistent rules — it does not deploy code and does not claim a fix is safe on its own authority. Both the diff view and the fix workflow remind the user to review the output before using it.
 
 ## Architecture
 
 ```
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│  Bug Hunter │     │   Security  │     │ Performance │
-│  (Agent 1)  │     │  Sentinel   │     │  Architect  │
-│  🐛         │     │  🔒         │     │  ⚡         │
-└──────┬──────┘     └──────┬──────┘     └──────┬──────┘
-       │                   │                   │
-       └───────────────────┼───────────────────┘
-                           ▼
-                  ┌─────────────────┐
-                  │ Vote Validator  │
-                  │ (evidence-based │
-                  │  vote derivation)│
-                  └────────┬────────┘
-                           ▼
-                  ┌─────────────────┐
-                  │ Consensus Engine│
-                  │ (quorum-aware)  │
-                  └────────┬────────┘
-                           ▼
-                  ┌─────────────────┐
-                  │  DEPLOY/REVIEW/ │
-                  │     BLOCK       │
-                  └─────────────────┘
+Developer
+   ↓
+Tribunal AI
+   ↓
+Three Specialist Agents
+   ↓
+Validator
+   ↓
+Consensus Engine
+   ↓
+Deployment Decision
+   ↓
+(Optional)
+Generate Secure Version
+   ↓
+Re-run Tribunal
 ```
 
-## The Three Agents
+- **Three Specialist Agents** review the code in parallel, each from a single, focused perspective.
+- **Validator** checks every finding and every vote against pattern-matched evidence, keeping the stricter result.
+- **Consensus Engine** merges the findings across agents, removes duplicates, and computes a score and verdict from fixed rules.
+- **Deployment Decision** is the final output: a score, a verdict, and the findings behind it.
+- **Generate Secure Version** (optional) uses the findings to produce a corrected version of the code.
+- **Re-run Tribunal** sends that generated code through the same pipeline again, producing an independent, fresh result.
 
-Each agent is a **separate API call** with its own system prompt and domain expertise. They run **in parallel** with **graceful degradation**.
+## User Workflow
 
-### 1. Bug Hunter 🐛
-**Focus:** Logic errors, runtime failures, edge cases
-- Null/undefined dereferences and missing guards
-- Type mismatches and unsafe casts
-- Race conditions in async code
-- Off-by-one errors and boundary issues
-- Missing error handling (`try/catch`, promise rejections)
+**Analyse Code → Executive Summary → Detailed Reports → Generate Secure Version → Re-run Tribunal**
 
-### 2. Security Sentinel 🔒
-**Focus:** Vulnerabilities and security gaps
-- Hardcoded secrets, API keys, tokens, passwords
-- SQL injection, NoSQL injection, command injection
-- XSS, CSRF, clickjacking
-- Missing authentication/authorization
-- Insecure deserialization, path traversal, SSRF
-- Weak cryptography (MD5, SHA1, no salt)
-- Overly permissive CORS
-- Sensitive data exposure (PII in logs)
+- **Analyse Code** starts the pipeline described above.
+- **Executive Summary** shows the score, verdict, and top findings first, so you get the headline without reading every report.
+- **Detailed Reports** are available on demand — full per-agent findings and reasoning, for anyone who wants to verify the summary rather than just trust it.
+- **Generate Secure Version** turns findings into a concrete next step: a candidate fix targeted at what was actually reported, not a generic rewrite.
+- **Re-run Tribunal** closes the loop. Instead of trusting the model's own claim that the code is fixed, the generated code is sent through the identical, independent pipeline and gets its own fresh score and verdict.
 
-### 3. Performance Architect ⚡
-**Focus:** Scalability and resource efficiency
-- Time complexity problems (O(n²) loops, nested iterations)
-- Memory leaks (unclosed connections, event listeners)
-- N+1 query problems
-- Blocking sync operations in async contexts
-- Missing caching or redundant computations
-- Inefficient data structures
-- Unbounded recursion risks
+This order exists so the user is never asked to trust an AI claim without a way to check it.
 
-Each agent returns:
-- `findings[]` — array of issues with severity, category, description, line number, confidence
-- `vote` — `SAFE` | `CAUTION` | `CRITICAL`
-- `reasoning` — 2-3 sentences explaining the vote
+## Project Evolution
 
-## Vote Validator
+Tribunal AI is the next iteration of the AI Deployment Review Panel. The original project relied on a single AI review. Tribunal AI evolved into a multi-agent architecture with deterministic validation and consensus-based decision making.
 
-The validator is the **gatekeeper**. It does not trust the AI's self-reported severity or vote. Instead, it derives severity from **two independent signals**:
+The engineering changes from the earlier version:
 
-1. **Signal A:** AI-reported `severity` (validated for enum membership)
-2. **Signal B:** Deterministic pattern matching on `finding.description`
+- **Multi-agent review** — the original AI Deployment Review Panel relied on a single AI review. Tribunal AI separates the review into three independent specialist agents, each focused on a different area of software quality. The AI proposes findings, while the validator, consensus engine, and application logic independently compute the final score and deployment decision using deterministic rules. This separation improves consistency, transparency, and explainability across the review process.
+- **Validator** — introduced as a new layer. The earlier version only escalated a small number of keyword patterns on the frontend; the validator now checks every finding's severity and every agent's vote against pattern-matched evidence.
+- **Deterministic decisions** — the score and verdict used to be extracted from the model's own free-text response. They are now computed by tested functions from structured data.
+- **Secure Version generation** — the fix step now receives the actual findings, in priority order, with mandatory issues flagged, instead of only the original code and a generic "fix everything" instruction.
+- **Improved UX** — added an explicit re-run step that verifies a generated fix rather than assuming it worked, and a clear "nothing left to do" state when the verdict is Deploy.
+- **Better explainability** — every agent's reasoning is visible, validator corrections are shown rather than applied silently, and the verdict states which specific finding or gate caused it.
 
-The validator always takes the **more conservative** of the two. If they disagree, the finding is escalated and an audit event is generated.
+## Features
 
-### Pattern Rules
-- **Universal Critical:** hardcoded secrets, SQL injection, command injection, `eval()`, unsafe `document.write`, unsafe `innerHTML`, missing auth, unauthenticated access
-- **Role-scoped:** XSS/CSRF (Security only), memory leaks (Performance only), race conditions (Bug Hunter only)
+- Single-click code review across three independent agents.
+- Deterministic score (0–100) and verdict (Deploy / Review Required / Blocked).
+- Mandatory deployment gates for specific vulnerability categories.
+- Executive Summary with expandable Detailed Reports per agent.
+- Generate Secure Version, with a diff view against the original code.
+- Re-run Tribunal on the generated code.
+- Partial-evidence handling if an agent fails to respond.
 
-Patterns use **contextual co-occurrence** — not loose keywords. For example:
-- ✅ `hardcoded API key` → CRITICAL
-- ✅ `API key is hardcoded` → CRITICAL
-- ❌ `password` alone → no match
-- ❌ `prevent SQL injection` → no match (prevention context)
-- ✅ `detected SQL injection` → CRITICAL (vulnerability context)
+## Key Takeaways
 
-### Audit Events
-| Event | Trigger |
-|-------|---------|
-| `MALFORMED_VOTE` | AI returns invalid vote string |
-| `MALFORMED_SEVERITY` | AI returns invalid severity string |
-| `NO_SEVERITY_DERIVED` | Both signals fail for a finding |
-| `SEVERITY_ESCALATED` | Pattern matcher finds higher severity than AI reported |
-| `VOTE_ESCALATED` | Evidence demands more conservative vote than AI reported |
-| `AGENT_UNAVAILABLE` | Agent call failed (timeout, API error, malformed JSON) |
+- **Multi-agent review** — three independent specialists, each scoped to one category of risk.
+- **Deterministic validation** — severity, votes, score, and verdict all come from fixed, tested logic, not free-text model output.
+- **Evidence-based reporting** — every finding and every correction is visible and traceable.
+- **AI assists developers rather than replacing engineering judgement** — Tribunal AI produces a decision to review, not a decision to trust blindly.
 
-## Consensus Engine
+## Future Improvements
 
-The consensus engine is **deterministic code** — not a language model. It aggregates the three votes into a final decision.
+- Configurable deployment-gate categories.
+- Saved review history to compare runs over time.
+- Additional specialist agents (for example, accessibility or licensing).
+- Automatic runs on pull requests via CI.
 
-### Quorum-Aware Decision Rules
+## Screenshots
 
-#### Full Quorum (3 agents available)
-| Condition | Decision |
-|-----------|----------|
-| Security CRITICAL | **BLOCK** (non-negotiable) |
-| 2+ CRITICAL (any) | **BLOCK** |
-| 1 CRITICAL | **REVIEW** |
-| 2+ CAUTION | **REVIEW** |
-| Otherwise | **DEPLOY** |
+### Deployment Decision
+The final deployment decision, including the overall score, verdict, and the independent assessments from all three specialist agents.
 
-#### Partial Quorum (2 agents available)
-| Condition | Decision |
-|-----------|----------|
-| Security CRITICAL | **BLOCK** (security is non-negotiable even with missing evidence) |
-| Any 1 CRITICAL | **REVIEW** (not BLOCK — missing agent might have context) |
-| 2 CAUTION | **REVIEW** |
-| 1 CAUTION + 1 SAFE | **REVIEW** |
-| 2 SAFE | **REVIEW** (never DEPLOY with incomplete evidence) |
+![Deployment Decision](docs/screenshots/deployment-decision.png)
 
-#### No Quorum (<2 agents available)
-Returns **HTTP 503**:
-> "Only X of 3 agents responded. Tribunal cannot reach quorum."
+### Executive Summary
+A concise overview of the most important findings and the recommended next action.
 
-### Score
-| Total Weight | Score | Meaning |
-|--------------|-------|---------|
-| 0 | 95 | All SAFE |
-| 1–2 | 75 | One CAUTION |
-| 3–4 | 50 | Mixed signals |
-| 5–6 | 25 | Danger zone |
-| 7+ | 10 | Multiple CRITICAL |
+![Executive Summary](docs/screenshots/executive-summary.png)
 
-**Partial quorum cap:** With 2 agents, the score is capped at **70** regardless of raw calculation.
+### Detailed Reports
+Detailed evidence, reasoning, and findings reported by each specialist agent.
 
-### Unavailable Agents
-When an agent fails (timeout, API error, malformed JSON):
-- It is marked `available: false`
-- The UI shows **"UNAVAILABLE"** — never a fake vote
-- The consensus engine runs with the remaining agents
-- The user sees a **"Partial Evidence"** warning
+![Detailed Reports](docs/screenshots/detailed-reports.png)
 
-## Graceful Degradation
+### Generate Secure Version
+An AI-generated secure draft shown as a diff, ready for independent re-validation.
 
-Agents run with `Promise.allSettled()` and isolated try/catch wrappers. If one agent fails, the other two continue. The system never crashes because of a single agent failure.
-
-```
-Agent 1 ──► try/catch ──┐
-Agent 2 ──► try/catch ──┼──► Assemble 3 results (real or synthetic)
-Agent 3 ──► try/catch ──┘
-```
-
-## What Changed from wk009 (v1)
-
-| | **wk009 (v1)** | **wk012 Tribunal AI (v2)** |
-|---|---|---|
-| **Architecture** | 1 call to Claude, 4 sections in one prompt | **3 parallel calls**, one agent per call |
-| **Agents** | "Personas" inside a single system prompt | **Independent system prompts** with their own specialization |
-| **Decision** | Judge embedded inside model output | **Deterministic Consensus Engine** in code |
-| **Visibility** | Can't see who voted what | **Full vote breakdown** + reasoning per agent |
-| **Score** | Extracted from model wording | **Computed from vote math** |
-| **Safety** | Model could ignore critical issues | **Security CRITICAL = auto BLOCK** |
-| **Evidence** | Trusted AI severity labels | **Dual-signal validation** (AI + pattern matcher) |
-| **Resilience** | 1 failure = entire request fails | **Graceful degradation** with quorum rules |
-
-## How to Run
-
-```bash
-# 1. Unzip the project
-unzip tribunal-ai-wk012.zip
-cd wk012-tribunal-ai
-
-# 2. Install dependencies
-npm install
-
-# 3. Set up your API key
-cp .env.local.example .env.local
-# Edit .env.local and add:
-# ANTHROPIC_API_KEY=your-key-here
-
-# 4. Start dev server
-npm run dev
-
-# 5. Open http://localhost:3000
-```
-
-## Run Tests
-
-```bash
-npm test
-```
-
-## Cost Estimate
-
-- 3 parallel calls to **Claude Sonnet 5** per review
-- ~12K total tokens (input + output)
-- Roughly **3× the cost** of v1, but with independent specialist reasoning and explainable voting
-
-## Future Ideas
-
-- **4th Agent: Compliance/Accessibility** — checks WCAG, GDPR, a11y
-- **5th Agent: Cost Optimizer** — estimates API/cloud cost of the code
-- **Custom rules** — let users configure their own consensus thresholds
-- **History** — save past reviews, compare scores over time
-- **GitHub Action** — run Tribunal on every PR automatically
-
----
-
-*Tribunal — Multi-Agent Code Review*
+![Generate Secure Version](docs/screenshots/generate-secure-version.png)
