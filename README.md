@@ -29,11 +29,13 @@ Tribunal AI is not meant to replace human code review. It is meant to provide a 
 
 **Three specialist agents.** Bug Hunter, Security Sentinel, and Performance Architect are three separate reviews, each with its own narrow focus. None of them see the others' output, so one agent can't be talked out of a finding by context meant for a different specialty.
 
-**Validator.** The model's own severity and vote are not trusted by default. Each finding is checked against a second, independent signal: pattern matching on the finding's description text. The stricter of the two always wins. The same check applies to the agent's overall vote.
+**Validator.** The model's own severity and vote are not trusted by default. Each finding is checked against a second, independent signal: pattern matching on the finding's description text. The stricter of the two always wins for severity, and the same escalation applies to the agent's overall vote. A CRITICAL vote is the one exception in the other direction: it is only ever accepted when at least one of that agent's own findings actually carries critical-severity evidence — an unsupported CRITICAL self-report is capped down to whatever the evidence supports, rather than trusted on its word alone.
 
 **Consensus-based decisions.** The score and verdict are not asked from the model. A separate consensus stage merges the findings from all three agents, removes duplicates, and computes the result with fixed, tested logic.
 
 **Deployment gates.** A small set of categories — SQL injection, remote code execution, hardcoded secrets, authentication bypass — force a Blocked verdict regardless of the score. This is a fixed rule set, not a prompt instruction the model could ignore.
+
+**Vote floor.** Independently of the category gates above, any specialist agent's validated CRITICAL vote floors the verdict at Review Required — the verdict can never read Deploy while an agent's evidence-backed vote is CRITICAL. All three agents are checked identically, and this floor never produces a Blocked verdict on its own; Block stays reserved exclusively for the deployment gates.
 
 **Evidence-based findings.** Every finding carries a severity, a category, a description, and a confidence value. Corrections made by the validator are recorded and shown, not applied silently.
 
@@ -64,7 +66,7 @@ Re-run Tribunal
 
 - **Three Specialist Agents** review the code in parallel, each from a single, focused perspective.
 - **Validator** checks every finding and every vote against pattern-matched evidence, keeping the stricter result.
-- **Consensus Engine** merges the findings across agents, removes duplicates, and computes a score and verdict from fixed rules.
+- **Consensus Engine** merges the findings across agents, removes duplicates, and computes a score and verdict from fixed rules — including a floor that keeps the verdict from reading Deploy while any agent's validated vote is CRITICAL.
 - **Deployment Decision** is the final output: a score, a verdict, and the findings behind it.
 - **Generate Secure Version** (optional) uses the findings to produce a corrected version of the code.
 - **Re-run Tribunal** sends that generated code through the same pipeline again, producing an independent, fresh result.

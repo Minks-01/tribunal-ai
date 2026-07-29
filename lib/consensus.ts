@@ -26,6 +26,7 @@ export interface ConsensusResult {
   unavailableAgents: AgentRole[];
   uniqueFindings: NormalizedFinding[]; // single source of truth for score + Executive Summary
   blockingFindings: NormalizedFinding[]; // findings that forced the verdict to BLOCK, if any
+  voteFloorApplied: boolean; // true when a validated CRITICAL vote floored an otherwise-DEPLOY verdict to REVIEW
 }
 
 // Weighted, deterministic scoring model — no hardcoded outcome values.
@@ -55,9 +56,32 @@ function decisionFromScore(score: number): Decision {
   return "BLOCK";
 }
 
-function decideVerdict(score: number, blockingFindings: NormalizedFinding[]): Decision {
-  if (blockingFindings.length > 0) return "BLOCK";
-  return decisionFromScore(score);
+// "Validated" is the operative word: lib/vote-validator.ts guarantees
+// agent.vote is only ever CRITICAL when backed by an actual critical-severity
+// finding from that agent (see VOTE_CAPPED there), so this check can trust
+// agent.vote at face value rather than re-deriving evidence itself.
+function hasCriticalVote(agents: AgentResult[]): boolean {
+  return agents.some((a) => a.available && a.vote === "CRITICAL");
+}
+
+// Architectural invariant: deterministic deployment gates are the only
+// mechanism that can ever produce BLOCK. An evidence-backed CRITICAL
+// specialist vote can floor DEPLOY to REVIEW, but it never overrides a gate
+// and never produces BLOCK on its own. Objective deployment policy (fixed,
+// auditable rules) and specialist judgement (advisory, evidence-checked)
+// are kept as two distinct signals that combine in one direction only.
+function decideVerdict(
+  score: number,
+  blockingFindings: NormalizedFinding[],
+  agents: AgentResult[]
+): { decision: Decision; voteFloorApplied: boolean } {
+  if (blockingFindings.length > 0) return { decision: "BLOCK", voteFloorApplied: false };
+
+  const scoreDecision = decisionFromScore(score);
+  if (scoreDecision === "DEPLOY" && hasCriticalVote(agents)) {
+    return { decision: "REVIEW", voteFloorApplied: true };
+  }
+  return { decision: scoreDecision, voteFloorApplied: false };
 }
 
 // Single source of truth for "which agent(s) said this" — every place
@@ -77,7 +101,8 @@ function buildOverrideWarnings(
   findings: NormalizedFinding[],
   blockingFindings: NormalizedFinding[],
   decision: Decision,
-  score: number
+  score: number,
+  voteFloorApplied: boolean
 ): string[] {
   const warnings: string[] = [];
 
@@ -97,8 +122,11 @@ function buildOverrideWarnings(
     // findings is already sorted severity-first, confidence-second by
     // mergeFindings, so [0] is the most significant one to call out.
     const top = nonBlockingCritical[0];
+    const base = `${describeSourceAgents(top.sourceAgents)} identified a critical vulnerability ("${top.category}") — this heavily impacted the score.`;
     warnings.push(
-      `${describeSourceAgents(top.sourceAgents)} identified a critical vulnerability ("${top.category}") — this heavily impacted the score.`
+      voteFloorApplied
+        ? `${base} A validated CRITICAL vote floors the verdict at Review Required, regardless of the score.`
+        : base
     );
   }
 
@@ -175,8 +203,8 @@ export function runConsensus(agents: AgentResult[]): ConsensusResult {
 
   const score = scoreFromFindings(uniqueFindings);
   const blockingFindings = findBlockingFindings(uniqueFindings);
-  const decision = decideVerdict(score, blockingFindings);
-  const overrideWarnings = buildOverrideWarnings(uniqueFindings, blockingFindings, decision, score);
+  const { decision, voteFloorApplied } = decideVerdict(score, blockingFindings, agents);
+  const overrideWarnings = buildOverrideWarnings(uniqueFindings, blockingFindings, decision, score, voteFloorApplied);
   const summary = buildSummary(decision, uniqueFindings, blockingFindings);
   const reasoning = buildReasoning(agents);
 
@@ -203,5 +231,6 @@ export function runConsensus(agents: AgentResult[]): ConsensusResult {
     unavailableAgents,
     uniqueFindings,
     blockingFindings,
+    voteFloorApplied,
   };
 }

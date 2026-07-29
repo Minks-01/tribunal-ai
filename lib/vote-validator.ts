@@ -232,15 +232,36 @@ export function validateVote(agent: AgentResult): AgentResult {
   // ── Signal B: Evidence-based vote ──
   const signalB = deriveVoteFromFindings(validatedFindings);
 
-  // ── Merge: always conservative ──
-  // signalB is guaranteed non-null, so maxVote always returns a valid vote here.
-  const validatedVote = maxVote(signalA, signalB) as AgentVote;
-
-  if (signalA && VOTE_RANK[validatedVote] > VOTE_RANK[signalA]) {
+  // ── Merge ──
+  // Escalation stays conservative in the direction it always was: if the
+  // evidence demands a stricter vote than the AI reported, the evidence
+  // wins (VOTE_ESCALATED, unchanged below).
+  //
+  // CRITICAL is the one exception to "AI's own claim can stand as-is": a
+  // CRITICAL vote is the trigger for a hard downstream consequence (it
+  // floors the deployment verdict at Review Required, see
+  // lib/consensus.ts), so it must be evidence-backed rather than taken on
+  // the model's word alone. If the AI claims CRITICAL but this agent's own
+  // findings carry no critical-severity evidence, the claim is capped to
+  // what the evidence actually supports (VOTE_CAPPED). Every other vote
+  // level is unaffected by this cap.
+  let validatedVote: AgentVote;
+  if (signalA === "CRITICAL" && signalB !== "CRITICAL") {
+    validatedVote = signalB;
     events.push({
-      type: "VOTE_ESCALATED",
-      message: `Evidence demands ${signalB}; AI reported ${signalA}. Vote escalated to ${validatedVote}.`,
+      type: "VOTE_CAPPED",
+      message: `AI reported CRITICAL, but no critical-severity finding backs it. Capped to ${signalB}.`,
     });
+  } else {
+    // signalB is guaranteed non-null, so maxVote always returns a valid vote here.
+    validatedVote = maxVote(signalA, signalB) as AgentVote;
+
+    if (signalA && VOTE_RANK[validatedVote] > VOTE_RANK[signalA]) {
+      events.push({
+        type: "VOTE_ESCALATED",
+        message: `Evidence demands ${signalB}; AI reported ${signalA}. Vote escalated to ${validatedVote}.`,
+      });
+    }
   }
 
   return {

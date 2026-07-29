@@ -159,10 +159,15 @@ describe("Verdict thresholds (pure function of score)", () => {
     expect(runConsensus(allSafe()).decision).toBe("DEPLOY");
   });
 
-  test("Score 70 (boundary, inclusive) → DEPLOY", () => {
+  // Reaching exactly 70 via two high-severity findings (-15 each), rather
+  // than one critical finding, keeps this test isolated to the pure score
+  // threshold — no agent votes CRITICAL here. The critical+70 case is
+  // covered separately below, under the vote-floor rule, where it now
+  // resolves to REVIEW instead of DEPLOY.
+  test("Score 70 (boundary, inclusive), no CRITICAL vote → DEPLOY", () => {
     const agents = [
-      makeAgent("bug-hunter", "CRITICAL", true, [makeFinding("critical", "x", 1)]),
-      makeAgent("security-sentinel", "SAFE"),
+      makeAgent("bug-hunter", "CAUTION", true, [makeFinding("high", "x", 1)]),
+      makeAgent("security-sentinel", "CAUTION", true, [makeFinding("high", "y", 2)]),
       makeAgent("performance-architect", "SAFE"),
     ];
     const c = runConsensus(agents);
@@ -279,7 +284,7 @@ describe("Partial evidence (2 of 3 agents)", () => {
     expect(c.partialWarning).toContain("1 agent(s) unavailable");
   });
 
-  test("One available agent CRITICAL → score and decision follow the same rules as full quorum", () => {
+  test("One available agent CRITICAL → vote floor applies the same as full quorum", () => {
     const agents = [
       makeAgent("bug-hunter", "CRITICAL", true, [makeFinding("critical", "x", 1)]),
       makeAgent("security-sentinel", "SAFE", false),
@@ -287,7 +292,8 @@ describe("Partial evidence (2 of 3 agents)", () => {
     ];
     const c = runConsensus(agents);
     expect(c.score).toBe(70);
-    expect(c.decision).toBe("DEPLOY");
+    expect(c.decision).toBe("REVIEW");
+    expect(c.voteFloorApplied).toBe(true);
     expect(c.isPartialEvidence).toBe(true);
   });
 });
@@ -332,14 +338,14 @@ describe("agentVotes reflects each agent's own vote regardless of overall score"
     expect(c.agentVotes["bug-hunter"]).toBe("SAFE");
   });
 
-  test("Available agents' own vote is preserved even though it no longer drives the verdict", () => {
+  test("Available agents' own vote is preserved in the grid regardless of vote value", () => {
     const agents = [
-      makeAgent("bug-hunter", "CRITICAL", true, [makeFinding("critical", "x", 1)]),
+      makeAgent("bug-hunter", "CAUTION", true, [makeFinding("high", "x", 1)]),
       makeAgent("security-sentinel", "SAFE"),
       makeAgent("performance-architect", "SAFE"),
     ];
     const c = runConsensus(agents);
-    expect(c.agentVotes["bug-hunter"]).toBe("CRITICAL");
+    expect(c.agentVotes["bug-hunter"]).toBe("CAUTION");
   });
 });
 
@@ -526,6 +532,114 @@ describe("Deployment gates override the score-driven verdict", () => {
     expect(c.decision).toBe("BLOCK");
     expect(c.overrideWarnings[0]).toContain('"SQL Injection" is a mandatory deployment gate');
     expect(c.overrideWarnings[0]).not.toContain("2 mandatory deployment gates");
+  });
+});
+
+// ─── Vote floor: a validated CRITICAL vote never coexists with DEPLOY ─────
+// Architectural rule: any specialist agent's validated CRITICAL vote floors
+// the verdict at REVIEW, regardless of the numeric score. This is separate
+// from — and strictly weaker than — the category-based deployment gates
+// above: the floor only ever raises DEPLOY to REVIEW, it never produces
+// BLOCK, and BLOCK stays reserved exclusively for the fixed gate list.
+
+describe("Vote floor: validated CRITICAL vote forces at least REVIEW", () => {
+  test("A single evidence-backed CRITICAL vote at score 70 is floored to REVIEW, not DEPLOY", () => {
+    const agents = [
+      makeAgent("bug-hunter", "CRITICAL", true, [makeFinding("critical", "Unbounded Recursion", 1)]),
+      makeAgent("security-sentinel", "SAFE"),
+      makeAgent("performance-architect", "SAFE"),
+    ];
+    const c = runConsensus(agents);
+    expect(c.score).toBe(70);
+    expect(c.decision).toBe("REVIEW");
+    expect(c.voteFloorApplied).toBe(true);
+  });
+
+  test("Every specialist is checked identically — Security Sentinel CRITICAL floors the same as Bug Hunter", () => {
+    const agents = [
+      makeAgent("bug-hunter", "SAFE"),
+      makeAgent("security-sentinel", "CRITICAL", true, [makeFinding("critical", "Novel Auth Weakness", 1)]),
+      makeAgent("performance-architect", "SAFE"),
+    ];
+    const c = runConsensus(agents);
+    expect(c.decision).toBe("REVIEW");
+    expect(c.voteFloorApplied).toBe(true);
+  });
+
+  test("Performance Architect CRITICAL floors the same as the other two", () => {
+    const agents = [
+      makeAgent("bug-hunter", "SAFE"),
+      makeAgent("security-sentinel", "SAFE"),
+      makeAgent("performance-architect", "CRITICAL", true, [makeFinding("critical", "Unbounded Recursion", 1)]),
+    ];
+    const c = runConsensus(agents);
+    expect(c.decision).toBe("REVIEW");
+    expect(c.voteFloorApplied).toBe(true);
+  });
+
+  test("A category gate still forces BLOCK even with a CRITICAL vote present — the floor never outranks a gate", () => {
+    const agents = [
+      makeAgent("security-sentinel", "CRITICAL", true, [makeFinding("critical", "SQL Injection", 2)]),
+      makeAgent("bug-hunter", "SAFE"),
+      makeAgent("performance-architect", "SAFE"),
+    ];
+    const c = runConsensus(agents);
+    expect(c.decision).toBe("BLOCK");
+    // The floor is irrelevant once a gate has already forced BLOCK.
+    expect(c.voteFloorApplied).toBe(false);
+  });
+
+  test("The floor never produces BLOCK on its own — it only ever raises DEPLOY to REVIEW", () => {
+    const agents = [
+      makeAgent("bug-hunter", "CRITICAL", true, [makeFinding("critical", "Unbounded Recursion", 1)]),
+      makeAgent("security-sentinel", "SAFE"),
+      makeAgent("performance-architect", "SAFE"),
+    ];
+    const c = runConsensus(agents);
+    expect(c.decision).not.toBe("BLOCK");
+    expect(c.decision).toBe("REVIEW");
+  });
+
+  test("A CRITICAL vote does not change anything when the score is already below DEPLOY", () => {
+    // Two agents CRITICAL already drives the score to 40 (REVIEW) on its
+    // own — the floor rule must not be the reason for REVIEW here, and
+    // must not push it any lower (it never produces BLOCK).
+    const agents = [
+      makeAgent("bug-hunter", "CRITICAL", true, [makeFinding("critical", "x", 1)]),
+      makeAgent("security-sentinel", "CRITICAL", true, [makeFinding("critical", "y", 2)]),
+      makeAgent("performance-architect", "SAFE"),
+    ];
+    const c = runConsensus(agents);
+    expect(c.score).toBe(40);
+    expect(c.decision).toBe("REVIEW");
+    expect(c.voteFloorApplied).toBe(false);
+  });
+
+  test("overrideWarnings explains the floor explicitly, distinct from the generic critical-impact message", () => {
+    const agents = [
+      makeAgent("bug-hunter", "CRITICAL", true, [makeFinding("critical", "Unbounded Recursion", 1)]),
+      makeAgent("security-sentinel", "SAFE"),
+      makeAgent("performance-architect", "SAFE"),
+    ];
+    const c = runConsensus(agents);
+    const floorWarning = c.overrideWarnings.find((w) => w.includes("floors the verdict"));
+    expect(floorWarning).toBeDefined();
+    expect(floorWarning).toContain("Bug Hunter");
+    expect(floorWarning).toContain("Review Required");
+  });
+
+  test("Unavailable agents can never trigger the floor — only a validated vote from an available agent counts", () => {
+    // route.ts never marks an unavailable agent CRITICAL (it synthesizes a
+    // SAFE placeholder), but the check itself is defensive: an unavailable
+    // agent's vote must never be able to drive the floor.
+    const agents = [
+      makeAgent("bug-hunter", "SAFE"),
+      makeAgent("security-sentinel", "SAFE"),
+      makeAgent("performance-architect", "SAFE", false),
+    ];
+    const c = runConsensus(agents);
+    expect(c.decision).toBe("DEPLOY");
+    expect(c.voteFloorApplied).toBe(false);
   });
 });
 

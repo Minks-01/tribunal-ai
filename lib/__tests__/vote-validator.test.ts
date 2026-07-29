@@ -265,6 +265,76 @@ describe("Vote escalation", () => {
   });
 });
 
+// ─── Vote capping (AI over-claims CRITICAL beyond its own evidence) ────────
+// The inverse of escalation: a CRITICAL vote is a trigger for a hard
+// downstream consequence (it floors the deployment verdict, see
+// lib/consensus.ts), so it must be evidence-backed. If the AI reports
+// CRITICAL but none of its own findings carry critical-severity evidence
+// (AI-reported or pattern-derived), the claim is capped to what the
+// evidence actually supports. Every other vote level is unaffected.
+
+describe("Vote capping (AI reports CRITICAL, evidence does not support it)", () => {
+  test("AI reports CRITICAL with zero findings → capped to SAFE", () => {
+    const agent = makeAgent("security-sentinel", "CRITICAL", []);
+    const result = validateVote(agent);
+    expect(result.vote).toBe("SAFE");
+    expect(result.originalVote).toBe("CRITICAL");
+    expect(result.auditEvents).toContainEqual(
+      expect.objectContaining({ type: "VOTE_CAPPED" })
+    );
+  });
+
+  test("AI reports CRITICAL but only a medium finding exists → capped to SAFE (one medium alone doesn't reach CAUTION)", () => {
+    const agent = makeAgent("bug-hunter", "CRITICAL", [
+      makeFinding("medium", "Off-by-one error in pagination loop"),
+    ]);
+    const result = validateVote(agent);
+    expect(result.vote).toBe("SAFE");
+    expect(result.originalVote).toBe("CRITICAL");
+    expect(result.auditEvents).toContainEqual(
+      expect.objectContaining({ type: "VOTE_CAPPED" })
+    );
+  });
+
+  test("AI reports CRITICAL but only a high-severity finding exists → capped to CAUTION, not left at CRITICAL", () => {
+    const agent = makeAgent("bug-hunter", "CRITICAL", [
+      makeFinding("high", "Race condition in async handler"),
+    ]);
+    const result = validateVote(agent);
+    expect(result.vote).toBe("CAUTION");
+    expect(result.originalVote).toBe("CRITICAL");
+    expect(result.auditEvents).toContainEqual(
+      expect.objectContaining({ type: "VOTE_CAPPED", message: expect.stringContaining("CAUTION") })
+    );
+  });
+
+  test("AI reports CRITICAL and a finding's own severity field says critical → stands, not capped", () => {
+    const agent = makeAgent("security-sentinel", "CRITICAL", [
+      makeFinding("critical", "Hardcoded database password in config"),
+    ]);
+    const result = validateVote(agent);
+    expect(result.vote).toBe("CRITICAL");
+    expect(result.auditEvents).not.toContainEqual(
+      expect.objectContaining({ type: "VOTE_CAPPED" })
+    );
+  });
+
+  test("AI reports CRITICAL and the pattern matcher alone escalates a finding to critical → stands, not capped", () => {
+    // AI under-reports this specific finding as "low", but the deterministic
+    // pattern matcher recognizes eval() and escalates it to critical —
+    // real evidence, just arrived at via signal B instead of signal A. The
+    // agent's CRITICAL vote is backed either way, so it must not be capped.
+    const agent = makeAgent("security-sentinel", "CRITICAL", [
+      makeFinding("low", "eval() call on user-supplied template string"),
+    ]);
+    const result = validateVote(agent);
+    expect(result.vote).toBe("CRITICAL");
+    expect(result.auditEvents).not.toContainEqual(
+      expect.objectContaining({ type: "VOTE_CAPPED" })
+    );
+  });
+});
+
 // ─── Contextual pattern matching ────────────────────────────────────────────
 
 describe("Contextual pattern matching (not bare keywords)", () => {
