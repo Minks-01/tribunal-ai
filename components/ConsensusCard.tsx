@@ -2,6 +2,7 @@
 
 import { ConsensusResult } from "@/lib/consensus";
 import { AgentResult } from "@/lib/agents";
+import { SCORE_BAR_THRESHOLDS } from "@/lib/score-thresholds";
 import { verdictDot } from "./AgentCard";
 import {
   CheckCircle,
@@ -59,8 +60,8 @@ export default function ConsensusCard({ consensus, agents }: Props) {
   };
 
   const scoreBarColor =
-    consensus.score >= 80 ? "bg-green-500" :
-    consensus.score >= 50 ? "bg-amber-500" : "bg-red-500";
+    consensus.score >= SCORE_BAR_THRESHOLDS.GREEN ? "bg-green-500" :
+    consensus.score >= SCORE_BAR_THRESHOLDS.AMBER ? "bg-amber-500" : "bg-red-500";
 
   return (
     <div className="bg-white rounded-xl overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.06)]">

@@ -12,6 +12,7 @@ import { AgentResult, AgentVote, AgentRole, FindingSeverity, AGENTS } from "./ag
 import { mergeFindings, NormalizedFinding } from "./findings";
 import { findBlockingFindings } from "./blocking-rules";
 import { PanelAgreement, derivePanelAgreement, describePanelAgreement } from "./panel-agreement";
+import { DECISION_THRESHOLDS } from "./score-thresholds";
 
 export type Decision = "DEPLOY" | "REVIEW" | "BLOCK";
 
@@ -57,8 +58,8 @@ function scoreFromFindings(findings: NormalizedFinding[]): number {
 // score is. This keeps the two concerns explicit — score explains code
 // quality, verdict explains deployment safety.
 function decisionFromScore(score: number): Decision {
-  if (score >= 70) return "DEPLOY";
-  if (score >= 40) return "REVIEW";
+  if (score >= DECISION_THRESHOLDS.DEPLOY) return "DEPLOY";
+  if (score >= DECISION_THRESHOLDS.REVIEW) return "REVIEW";
   return "BLOCK";
 }
 

@@ -11,6 +11,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { AgentResult } from "./agents";
 import { mergeFindings, NormalizedFinding } from "./findings";
 import { isBlockingFinding } from "./blocking-rules";
+import { extractJsonFromModelResponse } from "./parse-json-response";
 
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY || "",
@@ -61,14 +62,6 @@ function formatFindings(agents: AgentResult[]): string {
     .join("\n");
 }
 
-function extractJson(raw: string): string {
-  let cleaned = raw.trim();
-  if (cleaned.startsWith("```")) {
-    cleaned = cleaned.replace(/^```[a-z]*\n?/, "").replace(/\n?```$/, "");
-  }
-  return cleaned;
-}
-
 export async function generateSecureVersion(
   code: string,
   agents: AgentResult[],
@@ -110,7 +103,7 @@ Return the corrected code as JSON.`,
     throw new Error("Empty response from generation model");
   }
 
-  const parsed = JSON.parse(extractJson(text));
+  const parsed = JSON.parse(extractJsonFromModelResponse(text));
 
   if (!parsed.secureCode || typeof parsed.secureCode !== "string") {
     throw new Error("Model response is missing secureCode");

@@ -4,6 +4,7 @@ import { callAgent } from "@/lib/claude";
 import { AGENTS, AgentResult, AgentKey } from "@/lib/agents";
 import { runConsensus } from "@/lib/consensus";
 import { validateVote } from "@/lib/vote-validator";
+import { extractJsonFromModelResponse } from "@/lib/parse-json-response";
 
 export async function POST(req: NextRequest) {
   try {
@@ -32,11 +33,7 @@ export async function POST(req: NextRequest) {
         const timeMs = Date.now() - startTime;
 
         // Parse JSON — strip markdown fences if present
-        let cleaned = raw;
-        if (cleaned.startsWith("```")) {
-          cleaned = cleaned.replace(/^```[a-z]*\n?/, "").replace(/\n?```$/, "");
-        }
-        const parsed = JSON.parse(cleaned);
+        const parsed = JSON.parse(extractJsonFromModelResponse(raw));
 
         const result: AgentResult = {
           role: key,
