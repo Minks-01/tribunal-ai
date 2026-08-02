@@ -81,6 +81,24 @@ function VoteBadge({ vote, available }: { vote: string; available: boolean }) {
   );
 }
 
+// Presentation-only ordering: findings within a card are shown worst-first
+// (critical, then high, medium, low). This never touches severity itself —
+// it only decides display order for the same validated findings array.
+// Array.prototype.sort is stable (guaranteed by spec since ES2019), so
+// findings that share a severity keep their original relative order.
+const SEVERITY_DISPLAY_ORDER: Record<Finding["severity"], number> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+function sortFindingsBySeverity(findings: Finding[]): Finding[] {
+  return [...findings].sort(
+    (a, b) => SEVERITY_DISPLAY_ORDER[a.severity] - SEVERITY_DISPLAY_ORDER[b.severity]
+  );
+}
+
 function severityDot(severity: string): string {
   if (severity === "critical") return "bg-red-500";
   if (severity === "high") return "bg-orange-500";
@@ -146,6 +164,7 @@ interface AgentCardProps {
 export default function AgentCard({ agent, isOpen, onToggle }: AgentCardProps) {
   const hasCorrections = (agent.auditEvents?.length ?? 0) > 0;
   const hasFindings = agent.available && agent.findings.length > 0;
+  const sortedFindings = sortFindingsBySeverity(agent.findings);
   const summary = agent.available ? firstSentence(agent.reasoning) : agent.reasoning;
   const hasMoreReasoning = agent.available && agent.reasoning.trim().length > summary.length;
   const canExpand = hasFindings || hasCorrections || hasMoreReasoning;
@@ -190,7 +209,7 @@ export default function AgentCard({ agent, isOpen, onToggle }: AgentCardProps) {
               </div>
             )}
             <ul className="space-y-1.5">
-              {agent.findings.map((f, i) => (
+              {sortedFindings.map((f, i) => (
                 <li key={i} className="flex items-start gap-2 text-[13px] text-stone-800 leading-snug">
                   <span className={`mt-[6px] inline-block w-1.5 h-1.5 rounded-full shrink-0 ${severityDot(f.severity)}`} />
                   <span>
@@ -268,7 +287,7 @@ export default function AgentCard({ agent, isOpen, onToggle }: AgentCardProps) {
 
               {hasFindings && (
                 <div className="px-5 divide-y divide-stone-100 border-t border-stone-100">
-                  {agent.findings.map((f, i) => (
+                  {sortedFindings.map((f, i) => (
                     <FindingDetail key={i} f={f} />
                   ))}
                 </div>
