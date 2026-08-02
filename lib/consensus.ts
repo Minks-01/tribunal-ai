@@ -11,6 +11,7 @@
 import { AgentResult, AgentVote, AgentRole, FindingSeverity, AGENTS } from "./agents";
 import { mergeFindings, NormalizedFinding } from "./findings";
 import { findBlockingFindings } from "./blocking-rules";
+import { PanelAgreement, derivePanelAgreement, describePanelAgreement } from "./panel-agreement";
 
 export type Decision = "DEPLOY" | "REVIEW" | "BLOCK";
 
@@ -27,6 +28,11 @@ export interface ConsensusResult {
   uniqueFindings: NormalizedFinding[]; // single source of truth for score + Executive Summary
   blockingFindings: NormalizedFinding[]; // findings that forced the verdict to BLOCK, if any
   voteFloorApplied: boolean; // true when a validated CRITICAL vote floored an otherwise-DEPLOY verdict to REVIEW
+  // Transparency signal only — how much the three specialists' votes agreed.
+  // Computed from agent.vote/available alone; never read by score, verdict,
+  // blocking rules, or the vote floor above. See lib/panel-agreement.ts.
+  panelAgreement: PanelAgreement;
+  panelAgreementReason: string;
 }
 
 // Weighted, deterministic scoring model — no hardcoded outcome values.
@@ -208,6 +214,12 @@ export function runConsensus(agents: AgentResult[]): ConsensusResult {
   const summary = buildSummary(decision, uniqueFindings, blockingFindings);
   const reasoning = buildReasoning(agents);
 
+  // Computed from `agents` alone — deliberately independent of score,
+  // decision, blockingFindings, and voteFloorApplied above. Nothing above
+  // this line is read by panel agreement, and nothing below reads it back.
+  const panelAgreement = derivePanelAgreement(agents);
+  const panelAgreementReason = describePanelAgreement(panelAgreement, agents);
+
   const agentVotes: Record<AgentRole, AgentVote | "UNAVAILABLE"> = {
     "bug-hunter": "UNAVAILABLE",
     "security-sentinel": "UNAVAILABLE",
@@ -232,5 +244,7 @@ export function runConsensus(agents: AgentResult[]): ConsensusResult {
     uniqueFindings,
     blockingFindings,
     voteFloorApplied,
+    panelAgreement,
+    panelAgreementReason,
   };
 }

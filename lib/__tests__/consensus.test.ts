@@ -686,3 +686,71 @@ describe("Executive Summary and banner consistency", () => {
     expect(criticalWarning).toContain("Performance Architect and Bug Hunter");
   });
 });
+
+// ─── Panel Agreement — independence from score/decision, proven not asserted ─
+// derivePanelAgreement/describePanelAgreement have their own exhaustive unit
+// tests in panel-agreement.test.ts. These integration tests exist only to
+// confirm runConsensus() wires it through correctly and that the SAME vote
+// pattern yields the SAME panelAgreement regardless of what findings/score/
+// decision result — the actual, testable proof of independence, not just an
+// architectural claim.
+
+describe("Panel Agreement is wired into runConsensus() independently of score/decision", () => {
+  test("present on every result, alongside score and decision", () => {
+    const c = runConsensus(allSafe());
+    expect(c.panelAgreement).toBe("UNANIMOUS");
+    expect(typeof c.panelAgreementReason).toBe("string");
+  });
+
+  test("same vote pattern → same panelAgreement, whether the verdict is DEPLOY or BLOCK", () => {
+    // Bug Hunter CRITICAL + two SAFE is a MAJORITY vote pattern either way.
+    // What differs between these two agents is only the FINDINGS attached
+    // (and therefore the score and decision) — panelAgreement must not move.
+    const deployLeaning = [
+      makeAgent("bug-hunter", "CRITICAL", true, [makeFinding("critical", "x", 1)]),
+      makeAgent("security-sentinel", "SAFE"),
+      makeAgent("performance-architect", "SAFE"),
+    ];
+    const blockLeaning = [
+      makeAgent("bug-hunter", "CRITICAL", true, [
+        makeFinding("critical", "x", 1),
+        makeFinding("critical", "y", 2),
+        makeFinding("critical", "z", 3),
+        makeFinding("critical", "w", 4),
+      ]),
+      makeAgent("security-sentinel", "SAFE"),
+      makeAgent("performance-architect", "SAFE"),
+    ];
+
+    const c1 = runConsensus(deployLeaning);
+    const c2 = runConsensus(blockLeaning);
+
+    expect(c1.decision).not.toBe(c2.decision);
+    expect(c1.score).not.toBe(c2.score);
+    expect(c1.panelAgreement).toBe("MAJORITY");
+    expect(c2.panelAgreement).toBe("MAJORITY");
+    expect(c1.panelAgreement).toBe(c2.panelAgreement);
+  });
+
+  test("a mandatory gate forcing BLOCK does not change panelAgreement", () => {
+    const agents = [
+      makeAgent("security-sentinel", "CRITICAL", true, [makeFinding("critical", "SQL Injection", 2)]),
+      makeAgent("bug-hunter", "SAFE"),
+      makeAgent("performance-architect", "SAFE"),
+    ];
+    const c = runConsensus(agents);
+    expect(c.decision).toBe("BLOCK");
+    expect(c.panelAgreement).toBe("MAJORITY");
+  });
+
+  test("partial evidence surfaces as LIMITED_EVIDENCE, consistent with isPartialEvidence", () => {
+    const agents = [
+      makeAgent("bug-hunter", "SAFE"),
+      makeAgent("security-sentinel", "SAFE"),
+      makeAgent("performance-architect", "SAFE", false),
+    ];
+    const c = runConsensus(agents);
+    expect(c.isPartialEvidence).toBe(true);
+    expect(c.panelAgreement).toBe("LIMITED_EVIDENCE");
+  });
+});

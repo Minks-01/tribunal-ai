@@ -39,6 +39,8 @@ Tribunal AI is not meant to replace human code review. It is meant to provide a 
 
 **Evidence-based findings.** Every finding carries a severity, a category, a description, and a confidence value. Corrections made by the validator are recorded and shown, not applied silently.
 
+**Panel Agreement.** Panel Agreement reflects how the three independent specialist agents agreed with each other. It is an additional transparency signal and does not affect the score or deployment decision. It answers one question only — how many distinct votes the panel reached (Unanimous, Majority, or Split) — and never measures how far apart those votes are; that detail is already visible in the vote grid and findings.
+
 **Re-run integrity.** "Re-run Tribunal" sends the exact code just generated back through the same review pipeline, so the new result reflects the generated code, not the original.
 
 **AI assists, it doesn't replace engineering judgement.** Tribunal AI surfaces evidence and applies consistent rules — it does not deploy code and does not claim a fix is safe on its own authority. Both the diff view and the fix workflow remind the user to review the output before using it.
@@ -66,7 +68,7 @@ Re-run Tribunal
 
 - **Three Specialist Agents** review the code in parallel, each from a single, focused perspective.
 - **Validator** checks every finding and every vote against pattern-matched evidence, keeping the stricter result.
-- **Consensus Engine** merges the findings across agents, removes duplicates, and computes a score and verdict from fixed rules — including a floor that keeps the verdict from reading Deploy while any agent's validated vote is CRITICAL.
+- **Consensus Engine** merges the findings across agents, removes duplicates, and computes a score and verdict from fixed rules — including a floor that keeps the verdict from reading Deploy while any agent's validated vote is CRITICAL. It also derives Panel Agreement from the same agent votes, entirely separately from the score and verdict.
 - **Deployment Decision** is the final output: a score, a verdict, and the findings behind it.
 - **Generate Secure Version** (optional) uses the findings to produce a corrected version of the code.
 - **Re-run Tribunal** sends that generated code through the same pipeline again, producing an independent, fresh result.
@@ -101,6 +103,7 @@ The engineering changes from the earlier version:
 - Single-click code review across three independent agents.
 - Deterministic score (0–100) and verdict (Deploy / Review Required / Blocked).
 - Mandatory deployment gates for specific vulnerability categories.
+- Panel Agreement indicator (Unanimous / Majority / Split / Limited Evidence).
 - Executive Summary with expandable Detailed Reports per agent.
 - Generate Secure Version, with a diff view against the original code.
 - Re-run Tribunal on the generated code.

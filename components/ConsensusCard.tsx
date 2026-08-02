@@ -9,6 +9,7 @@ import {
   XOctagon,
   WifiOff,
   ChevronDown,
+  Users,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -46,6 +47,17 @@ export default function ConsensusCard({ consensus, agents }: Props) {
 
   const cfg = decisionConfig[consensus.decision];
 
+  // Panel Agreement is a transparency signal, not a risk signal — it
+  // deliberately uses a neutral color family distinct from the red/amber/
+  // green severity palette used for the decision and vote grid above, so it
+  // never reads as "another severity indicator."
+  const panelAgreementLabel: Record<typeof consensus.panelAgreement, string> = {
+    UNANIMOUS: "Unanimous",
+    MAJORITY: "Majority",
+    SPLIT: "Split",
+    LIMITED_EVIDENCE: "Limited Evidence",
+  };
+
   const scoreBarColor =
     consensus.score >= 80 ? "bg-green-500" :
     consensus.score >= 50 ? "bg-amber-500" : "bg-red-500";
@@ -78,6 +90,29 @@ export default function ConsensusCard({ consensus, agents }: Props) {
             </p>
           </div>
         </div>
+
+        {/* Panel Agreement — a transparency signal about how the three
+            independent specialists' votes agreed, not a risk signal. Kept
+            visually distinct from the decision/vote-grid severity colors.
+            Hidden when evidence is partial: "cannot be assessed" has
+            nothing to add once the partial-evidence banner below has
+            already said the decision itself ran on incomplete input —
+            showing both would be two boxes making the same point. The
+            partial-evidence banner is the single source of truth for that
+            condition; Panel Agreement defers to it rather than restating it. */}
+        {!consensus.isPartialEvidence && (
+          <div className="flex items-start gap-2.5 mb-5 p-3.5 rounded-lg bg-indigo-50">
+            <Users size={14} className="text-indigo-600 mt-0.5 shrink-0" />
+            <div>
+              <span className="text-[13px] font-semibold text-indigo-800">
+                Panel Agreement: {panelAgreementLabel[consensus.panelAgreement]}
+              </span>
+              <p className="text-[13px] text-indigo-700 leading-relaxed mt-0.5">
+                {consensus.panelAgreementReason}
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Score bar */}
         <div className="mb-7">
