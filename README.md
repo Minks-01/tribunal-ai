@@ -17,7 +17,7 @@ It reviews source code and returns a score, a verdict (Deploy / Review Required 
 - **TypeScript**
 - **Tailwind CSS** — styling
 - **Anthropic Claude API** — the three specialist agents and secure-version generation
-- **Jest** — unit tests for the validation and consensus logic
+- **Jest** — automated test suite covering the vote validator, consensus engine, blocking rules, finding merge, and Panel Agreement (149 tests across 5 modules)
 
 ## Why this project
 
@@ -27,7 +27,7 @@ Tribunal AI is not meant to replace human code review. It is meant to provide a 
 
 ## Design Principles
 
-**Three specialist agents.** Bug Hunter, Security Sentinel, and Performance Architect are three separate reviews, each with its own narrow focus. None of them see the others' output, so one agent can't be talked out of a finding by context meant for a different specialty.
+**Three specialist agents.** Bug Hunter, Security Sentinel, and Performance Architect are three separate reviews, each with its own narrow focus, run as three independent model calls rather than one shared conversation. None of them see the others' output before consensus, so one agent can't be talked out of a finding by context meant for a different specialty.
 
 **Validator.** The model's own severity and vote are not trusted by default. Each finding is checked against a second, independent signal: pattern matching on the finding's description text. The stricter of the two always wins for severity, and the same escalation applies to the agent's overall vote. A CRITICAL vote is the one exception in the other direction: it is only ever accepted when at least one of that agent's own findings actually carries critical-severity evidence — an unsupported CRITICAL self-report is capped down to whatever the evidence supports, rather than trusted on its word alone.
 
@@ -39,9 +39,9 @@ Tribunal AI is not meant to replace human code review. It is meant to provide a 
 
 **Evidence-based findings.** Every finding carries a severity, a category, a description, and a confidence value. Corrections made by the validator are recorded and shown, not applied silently.
 
-**Panel Agreement.** Panel Agreement reflects how the three independent specialist agents agreed with each other. It is an additional transparency signal and does not affect the score or deployment decision. It answers one question only — how many distinct votes the panel reached (Unanimous, Majority, or Split) — and never measures how far apart those votes are; that detail is already visible in the vote grid and findings.
+**Panel Agreement.** Panel Agreement reflects how the three independent specialist agents agreed with each other. It is an additional transparency signal and does not affect the score or deployment decision. It answers one question only — how many distinct votes the panel reached (Unanimous, Majority, or Split) — and never measures how far apart those votes are; that detail is already visible in the vote grid and findings. When quorum is incomplete — fewer than three agents respond — it shows Limited Evidence instead, since agreement isn't a meaningful measurement from fewer than all three independent opinions.
 
-**Re-run integrity.** "Re-run Tribunal" sends the exact code just generated back through the same review pipeline, so the new result reflects the generated code, not the original.
+**Re-run integrity.** "Re-run Tribunal" sends the exact code just generated back through the same review pipeline, so the new result reflects the generated code, not the original. Every agent call runs at `temperature: 0`, so re-analysing unchanged code produces the same findings rather than sampling noise.
 
 **AI assists, it doesn't replace engineering judgement.** Tribunal AI surfaces evidence and applies consistent rules — it does not deploy code and does not claim a fix is safe on its own authority. Both the diff view and the fix workflow remind the user to review the output before using it.
 
