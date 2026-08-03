@@ -1,6 +1,7 @@
 "use client";
 
 import { AgentResult, Finding } from "@/lib/agents";
+import { SEVERITY_DOT_COLOR } from "@/lib/severity-colors";
 import {
   AlertTriangle,
   ShieldCheck,
@@ -17,10 +18,10 @@ function SeverityPills({ findings }: { findings: Finding[] }) {
   }
 
   const config: Record<string, { label: string; dot: string; text: string; bg: string }> = {
-    critical: { label: "Critical", dot: "bg-red-500", text: "text-red-700", bg: "bg-red-50" },
-    high:     { label: "High",     dot: "bg-orange-500", text: "text-orange-700", bg: "bg-orange-50" },
-    medium:   { label: "Medium",   dot: "bg-amber-400", text: "text-amber-700", bg: "bg-amber-50" },
-    low:      { label: "Low",      dot: "bg-stone-400", text: "text-stone-600", bg: "bg-stone-100" },
+    critical: { label: "Critical", dot: SEVERITY_DOT_COLOR.critical, text: "text-red-700", bg: "bg-red-50" },
+    high:     { label: "High",     dot: SEVERITY_DOT_COLOR.high, text: "text-orange-700", bg: "bg-orange-50" },
+    medium:   { label: "Medium",   dot: SEVERITY_DOT_COLOR.medium, text: "text-amber-700", bg: "bg-amber-50" },
+    low:      { label: "Low",      dot: SEVERITY_DOT_COLOR.low, text: "text-stone-600", bg: "bg-stone-100" },
   };
 
   return (
@@ -99,13 +100,6 @@ function sortFindingsBySeverity(findings: Finding[]): Finding[] {
   );
 }
 
-function severityDot(severity: string): string {
-  if (severity === "critical") return "bg-red-500";
-  if (severity === "high") return "bg-orange-500";
-  if (severity === "medium") return "bg-amber-400";
-  return "bg-stone-400";
-}
-
 export function verdictDot(vote: string, available: boolean): string {
   if (!available) return "bg-stone-400";
   if (vote === "CRITICAL") return "bg-red-500";
@@ -130,7 +124,7 @@ function FindingDetail({ f }: { f: Finding }) {
   return (
     <div className="py-3.5">
       <div className="flex items-center gap-2 mb-1.5">
-        <span className={`inline-block w-1.5 h-1.5 rounded-full ${severityDot(f.severity)}`} />
+        <span className={`inline-block w-1.5 h-1.5 rounded-full ${SEVERITY_DOT_COLOR[f.severity]}`} />
         <span className="text-[11px] font-semibold text-stone-700 uppercase tracking-wide">
           {severityLabels[f.severity] || f.severity}
         </span>
@@ -211,7 +205,7 @@ export default function AgentCard({ agent, isOpen, onToggle }: AgentCardProps) {
             <ul className="space-y-1.5">
               {sortedFindings.map((f, i) => (
                 <li key={i} className="flex items-start gap-2 text-[13px] text-stone-800 leading-snug">
-                  <span className={`mt-[6px] inline-block w-1.5 h-1.5 rounded-full shrink-0 ${severityDot(f.severity)}`} />
+                  <span className={`mt-[6px] inline-block w-1.5 h-1.5 rounded-full shrink-0 ${SEVERITY_DOT_COLOR[f.severity]}`} />
                   <span>
                     <span className="font-medium">{f.category}</span>
                     {f.line && <span className="text-stone-500"> · line {f.line}</span>}
