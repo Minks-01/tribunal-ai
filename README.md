@@ -17,7 +17,7 @@ It reviews source code and returns a score, a verdict (Deploy / Review Required 
 - **TypeScript**
 - **Tailwind CSS** — styling
 - **Anthropic Claude API** — the three specialist agents and secure-version generation
-- **Jest** — automated test suite covering the vote validator, consensus engine, blocking rules, finding merge, and Panel Agreement (149 tests across 5 modules)
+- **Jest** — automated test suite covering the vote validator, consensus engine, blocking rules, finding merge, Panel Agreement, and the frontend's presentation-logic helpers
 
 ## Why this project
 
